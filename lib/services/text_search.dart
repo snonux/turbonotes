@@ -55,10 +55,11 @@ int allowedTypos(int length) => length <= 3
     : 2;
 
 /// Optimal-string-alignment distance (Levenshtein plus swapped neighbours),
-/// or [max] + 1 once it is certain to exceed [max].
-int typoDistance(String a, String b, int max) {
-  if ((a.length - b.length).abs() > max) return max + 1;
-  final n = a.length, m = b.length;
+/// or [max] + 1 once it is certain to exceed [max]. With [bLength], only
+/// that many leading characters of [b] count, without copying them out.
+int typoDistance(String a, String b, int max, [int? bLength]) {
+  final n = a.length, m = bLength ?? b.length;
+  if ((n - m).abs() > max) return max + 1;
   var prev2 = List<int>.filled(m + 1, 0);
   var prev = List<int>.generate(m + 1, (j) => j);
   var cur = List<int>.filled(m + 1, 0);
@@ -90,10 +91,15 @@ int typoDistance(String a, String b, int max) {
 }
 
 class _Term {
-  _Term(this.text) : typos = allowedTypos(text.length);
+  _Term(this.text)
+    : typos = allowedTypos(text.length),
+      fuzzy = FuzzyQuery(text);
 
   final String text;
   final int typos;
+
+  /// The term as a note-finder query, parsed once for every note's path.
+  final FuzzyQuery fuzzy;
 
   /// Words of the notes within [typos] of this term, with their distance.
   Map<String, int>? near;
@@ -109,7 +115,7 @@ class _Term {
         } else if (w.length > text.length) {
           // A typo in the start of a longer word: `quikc` for `quicknote`.
           // Ranks one typo below the same distance on a whole word.
-          final p = typoDistance(text, w.substring(0, text.length), typos);
+          final p = typoDistance(text, w, typos, text.length);
           if (p <= typos) found[w] = p + 1;
         }
       }
@@ -118,11 +124,13 @@ class _Term {
   }
 }
 
+final _whitespace = RegExp(r'\s+');
+
 /// Searches [index] for [query]; best hits first.
 List<SearchHit> searchNotes(String query, NoteIndex index, {int limit = 100}) {
   final tags = <String>[];
   final terms = <_Term>[];
-  for (final raw in query.trim().split(RegExp(r'\s+'))) {
+  for (final raw in query.trim().split(_whitespace)) {
     if (raw.isEmpty) continue;
     if (raw.length > 1 && raw.startsWith('#')) {
       tags.add(foldCase(raw.substring(1)));
@@ -143,8 +151,9 @@ List<SearchHit> searchNotes(String query, NoteIndex index, {int limit = 100}) {
     var score = 0;
     final ranges = <(int, int)>[];
     var matchedAll = true;
+    final name = terms.isEmpty ? '' : foldCase(displayName(path));
     for (final term in terms) {
-      final s = _scoreTerm(term, path, note, ranges);
+      final s = _scoreTerm(term, path, name, note, ranges);
       if (s == null) {
         matchedAll = false;
         break;
@@ -175,6 +184,7 @@ List<SearchHit> searchNotes(String query, NoteIndex index, {int limit = 100}) {
 int? _scoreTerm(
   _Term term,
   String path,
+  String name,
   IndexedNote note,
   List<(int, int)> ranges,
 ) {
@@ -201,9 +211,12 @@ int? _scoreTerm(
     final near = term.near;
     if (near != null && near.isNotEmpty) {
       var best = 99;
-      for (final w in note.words) {
+      // Walk the smaller side: a few near words against a long note.
+      final words = note.words;
+      final candidates = near.length < words.length ? near.keys : words;
+      for (final w in candidates) {
         final d = near[w];
-        if (d == null) continue;
+        if (d == null || !words.contains(w)) continue;
         best = math.min(best, d);
         for (final at in _wordOccurrences(text, w, 10)) {
           ranges.add((at, at + w.length));
@@ -213,11 +226,10 @@ int? _scoreTerm(
     }
   }
 
-  // The note's name and folders.
-  final name = foldCase(displayName(path));
+  // The note's name ([name], folded) and folders.
   if (name.contains(t)) {
     score = (score ?? 0) + 120;
-  } else if (fuzzyMatch(t, path) != null) {
+  } else if (term.fuzzy.match(path) != null) {
     score = (score ?? 0) + 30;
   }
   return score;

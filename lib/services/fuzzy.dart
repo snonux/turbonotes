@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// fzf-style fuzzy matching of a query against note paths.
 ///
 /// Every query character must appear in the candidate in order (case
@@ -34,23 +36,38 @@ bool _isBoundary(String s, int i) {
       c.toLowerCase() != c;
 }
 
-/// Scores one term against [candidate], or returns null when it does not
-/// match. A small DP over candidate positions picks the best alignment
-/// rather than the greedy leftmost one, so `qn` prefers the `q` and `n` that
-/// start `quick-note` over earlier stray letters.
-({int score, List<int> positions})? _matchTerm(String term, String candidate) {
-  final lower = candidate.toLowerCase();
-  final q = term.toLowerCase();
+/// Whether every character of [q] occurs in [lower] in order: the cheap
+/// test that turns most candidates away before the scoring DP runs.
+bool _isSubsequence(String q, String lower) {
+  var at = 0;
+  for (var j = 0; j < q.length; j++) {
+    at = lower.indexOf(q[j], at);
+    if (at < 0) return false;
+    at++;
+  }
+  return true;
+}
+
+/// Scores one lower-cased term [q] against [candidate] ([lower] is it
+/// lower-cased), or returns null when it does not match. A small DP over
+/// candidate positions picks the best alignment rather than the greedy
+/// leftmost one, so `qn` prefers the `q` and `n` that start `quick-note`
+/// over earlier stray letters.
+({int score, List<int> positions})? _matchTerm(
+  String q,
+  String candidate,
+  String lower,
+) {
   final n = candidate.length;
   final m = q.length;
   if (m == 0) return (score: 0, positions: const []);
-  if (m > n) return null;
+  if (m > n || !_isSubsequence(q, lower)) return null;
   final fileStart = candidate.lastIndexOf('/') + 1;
 
-  // best[j][i]: best score with query[0..j] matched and query[j] at i.
+  // best[j * n + i]: best score with query[0..j] matched and query[j] at i.
   const none = -1 << 30;
-  final best = List.generate(m, (_) => List<int>.filled(n, none));
-  final from = List.generate(m, (_) => List<int>.filled(n, -1));
+  final best = Int32List(m * n)..fillRange(0, m * n, none);
+  final from = Int32List(m * n)..fillRange(0, m * n, -1);
 
   int charScore(int i) {
     var s = _kMatch;
@@ -59,27 +76,32 @@ bool _isBoundary(String s, int i) {
     return s;
   }
 
+  final q0 = q.codeUnitAt(0);
   for (var i = 0; i < n; i++) {
-    if (lower[i] == q[0]) best[0][i] = charScore(i) - i * _kGapPenalty ~/ 4;
+    if (lower.codeUnitAt(i) == q0) {
+      best[i] = charScore(i) - i * _kGapPenalty ~/ 4;
+    }
   }
   for (var j = 1; j < m; j++) {
+    final row = j * n, prevRow = row - n;
+    final qj = q.codeUnitAt(j);
     var runningBest = none;
     var runningIdx = -1;
     for (var i = j; i < n; i++) {
       // Track the best predecessor strictly before i - 1 (a gap).
       final k = i - 2;
-      if (k >= 0 && best[j - 1][k] != none) {
-        final v = best[j - 1][k] + k * _kGapPenalty;
+      if (k >= 0 && best[prevRow + k] != none) {
+        final v = best[prevRow + k] + k * _kGapPenalty;
         if (v > runningBest) {
           runningBest = v;
           runningIdx = k;
         }
       }
-      if (lower[i] != q[j]) continue;
+      if (lower.codeUnitAt(i) != qj) continue;
       var score = none;
       var idx = -1;
-      if (best[j - 1][i - 1] != none) {
-        score = best[j - 1][i - 1] + _kConsecutive;
+      if (best[prevRow + i - 1] != none) {
+        score = best[prevRow + i - 1] + _kConsecutive;
         idx = i - 1;
       }
       if (runningIdx >= 0) {
@@ -90,16 +112,17 @@ bool _isBoundary(String s, int i) {
         }
       }
       if (idx >= 0) {
-        best[j][i] = score + charScore(i);
-        from[j][i] = idx;
+        best[row + i] = score + charScore(i);
+        from[row + i] = idx;
       }
     }
   }
+  final last = (m - 1) * n;
   var end = -1;
   var top = none;
   for (var i = 0; i < n; i++) {
-    if (best[m - 1][i] > top) {
-      top = best[m - 1][i];
+    if (best[last + i] > top) {
+      top = best[last + i];
       end = i;
     }
   }
@@ -107,26 +130,50 @@ bool _isBoundary(String s, int i) {
   final positions = List<int>.filled(m, 0);
   for (var j = m - 1, i = end; j >= 0; j--) {
     positions[j] = i;
-    i = from[j][i];
+    i = from[j * n + i];
   }
   return (score: top, positions: positions);
 }
 
-/// Scores [candidate] against all whitespace-separated terms of [query].
-FuzzyMatch? fuzzyMatch(String query, String candidate) {
-  final terms = query.trim().split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
-  var score = 0;
-  final positions = <int>{};
-  for (final term in terms) {
-    final match = _matchTerm(term, candidate);
-    if (match == null) return null;
-    score += match.score;
-    positions.addAll(match.positions);
+/// A query split into its lower-cased terms once, to match against many
+/// candidates.
+class FuzzyQuery {
+  FuzzyQuery(String query)
+    : _terms = [
+        for (final t in query.trim().split(_whitespace))
+          if (t.isNotEmpty) t.toLowerCase(),
+      ];
+
+  static final _whitespace = RegExp(r'\s+');
+
+  final List<String> _terms;
+
+  bool get isEmpty => _terms.isEmpty;
+
+  /// Scores [candidate] against every term, or null when one does not
+  /// match.
+  FuzzyMatch? match(String candidate) {
+    final lower = candidate.toLowerCase();
+    // Lower-casing changed the length (rare letters like `İ`): positions
+    // would not line up, so match against the candidate as it is.
+    final folded = lower.length == candidate.length ? lower : candidate;
+    var score = 0;
+    final positions = <int>{};
+    for (final term in _terms) {
+      final match = _matchTerm(term, candidate, folded);
+      if (match == null) return null;
+      score += match.score;
+      positions.addAll(match.positions);
+    }
+    // Shorter paths win ties: `todo.md` before `archive/2023/todo-old.md`.
+    score -= candidate.length ~/ 8;
+    return FuzzyMatch(candidate, score, positions.toList()..sort());
   }
-  // Shorter paths win ties: `todo.md` before `archive/2023/todo-old.md`.
-  score -= candidate.length ~/ 8;
-  return FuzzyMatch(candidate, score, positions.toList()..sort());
 }
+
+/// Scores [candidate] against all whitespace-separated terms of [query].
+FuzzyMatch? fuzzyMatch(String query, String candidate) =>
+    FuzzyQuery(query).match(candidate);
 
 /// All [candidates] matching [query], best first. An empty query returns
 /// every candidate in its original order.
@@ -139,9 +186,10 @@ List<FuzzyMatch> fuzzyFilter(
     final all = [for (final c in candidates) FuzzyMatch(c, 0, const [])];
     return limit == null ? all : all.take(limit).toList();
   }
+  final q = FuzzyQuery(query);
   final matches = <FuzzyMatch>[];
   for (final c in candidates) {
-    final m = fuzzyMatch(query, c);
+    final m = q.match(c);
     if (m != null) matches.add(m);
   }
   matches.sort((a, b) {

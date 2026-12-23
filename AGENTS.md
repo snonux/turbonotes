@@ -34,14 +34,23 @@ Toolchain: JDK **17 or 21** only. Gradle 8.14 rejects JDK 25 outright.
   `strutStyle: StrutStyle.disabled`: the default forced strut keeps lines
   from growing around images. Decoded images live in `AttachmentCache`
   (`lib/widgets/note_image.dart`), which relayouts the editor once one loads.
+  `StyledLineCache` (in the controller) keeps each line's spans between
+  builds, keyed by line text and how it shows (active, code, fence), so a
+  keystroke only styles the lines it touched; clear it whenever what a span
+  shows changes behind its back (`relayout()` once an image loads,
+  `forgetStyledLines()` when the editor switches notes).
 - `lib/editor/vi_engine.dart` -- vi's modal editing (Preferences: Vi keys,
   Linux only, since normal mode needs key events an on-screen keyboard does
   not send). A pure engine on the text controller, tested in
   `test/vi_engine_test.dart`; `NoteEditor` feeds it keys from its
   `FocusNode.onKeyEvent` and makes the field `readOnly` outside insert mode,
   so a command key can never type. The sidebar's own vi keys live in
-  `NoteTreeView` and are always on.
-- `lib/services/fuzzy.dart` -- the fuzzy matcher behind the finder.
+  `NoteTreeView` and are always on. Its rows build their widgets lazily
+  (`_Row.child` is a builder), so a rebuild of a large expanded tree, e.g.
+  each cursor move, only builds the rows on screen.
+- `lib/services/fuzzy.dart` -- the fuzzy matcher behind the finder. Parse a
+  query once with `FuzzyQuery` when matching many candidates; a cheap
+  subsequence test turns most of them away before the scoring DP.
 - `lib/services/note_sync.dart` -- manual S3 sync of Markdown notes through
   immutable content-addressed revisions and parent links. Never replace this
   with overwriting a mutable remote note or manifest: Garage does not need

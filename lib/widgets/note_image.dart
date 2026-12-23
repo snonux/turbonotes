@@ -31,11 +31,14 @@ class AttachmentCache {
 
   /// Adds an image just written, so it shows without a read.
   Future<void> put(String path, Uint8List bytes) async {
-    _pending[path] = _decode(path, Future.value(bytes));
-    await _pending[path];
+    await (_pending[path] = _decode(path, Future.value(bytes)));
   }
 
   Future<ui.Image> _decode(String path, Future<Uint8List> bytes) async {
+    // Never completes synchronously, so the caller has stored the returned
+    // future in [_pending] before the finally below looks at it.
+    await null;
+    final self = _pending[path];
     try {
       final image = await decodeImage(await bytes);
       if (_disposed) {
@@ -47,7 +50,8 @@ class AttachmentCache {
       onLoaded?.call();
       return image;
     } finally {
-      _pending.remove(path);
+      // A newer decode of the same path (a put during a load) stays pending.
+      if (identical(_pending[path], self)) _pending.remove(path);
     }
   }
 

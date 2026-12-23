@@ -16,20 +16,30 @@ class DirectoryNoteStore implements VersionedNoteStore {
   @override
   String get label => root;
 
-  File _file(String path) => _inside(path, normalizeNotePath(path));
+  File _file(String path, [Set<String>? plainFolders]) =>
+      _inside(path, normalizeNotePath(path), plainFolders);
 
-  File _inside(String path, String normalized) {
+  /// [plainFolders], when given, holds folders already found not to be
+  /// links during one batch, so reading thousands of notes checks each
+  /// folder once instead of once per note in it.
+  File _inside(String path, String normalized, [Set<String>? plainFolders]) {
     final full = p.normalize(p.join(root, p.joinAll(normalized.split('/'))));
     if (!p.isWithin(p.normalize(root), full)) {
       throw InvalidNotePathException('$path is outside the notes folder.');
     }
+    final segments = normalized.split('/');
     var component = p.normalize(root);
-    for (final segment in normalized.split('/')) {
-      component = p.join(component, segment);
+    for (var i = 0; i < segments.length; i++) {
+      component = p.join(component, segments[i]);
+      final folder = i < segments.length - 1;
+      if (folder && plainFolders != null && plainFolders.contains(component)) {
+        continue;
+      }
       if (FileSystemEntity.typeSync(component, followLinks: false) ==
           FileSystemEntityType.link) {
         throw InvalidNotePathException('$path contains a symbolic link.');
       }
+      if (folder) plainFolders?.add(component);
     }
     return File(full);
   }
@@ -48,15 +58,16 @@ class DirectoryNoteStore implements VersionedNoteStore {
   }
 
   @override
-  Future<List<String?>> readMany(List<String> paths) async => [
-    for (final path in paths) _readOrNull(path),
-  ];
+  Future<List<String?>> readMany(List<String> paths) async {
+    final plainFolders = <String>{};
+    return [for (final path in paths) _readOrNull(path, plainFolders)];
+  }
 
   /// Synchronous: [readMany] runs on a background isolate, where blocking
   /// reads are the quickest way through thousands of small files.
-  String? _readOrNull(String path) {
+  String? _readOrNull(String path, Set<String> plainFolders) {
     try {
-      return _file(path).readAsStringSync();
+      return _file(path, plainFolders).readAsStringSync();
     } catch (_) {
       return null;
     }

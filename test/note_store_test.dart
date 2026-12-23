@@ -46,6 +46,22 @@ void main() {
       expect(await store.list(), ['a.md', 'b/c/d.markdown']);
     });
 
+    test('readMany reads many notes and refuses a linked folder', () async {
+      await Directory('${root.path}/elsewhere').create();
+      await File('${root.path}/elsewhere/x.md').writeAsString('X');
+      await Link('${root.path}/linked').create('${root.path}/elsewhere');
+      expect(
+        await store.readMany([
+          'a.md',
+          'b/c/d.markdown',
+          'linked/x.md',
+          'b/c/d.markdown',
+          'missing.md',
+        ]),
+        ['A', 'D', null, 'D', null],
+      );
+    });
+
     test('a missing folder fails the listing instead of looking empty', () {
       expect(
         DirectoryNoteStore('${root.path}/missing').list(),

@@ -14,14 +14,23 @@ class NoteFolder {
 
   // A tree is never changed once built, so the sorted lists and counts are
   // worked out once: the sidebar asks for them on every rebuild.
-  late final List<NoteFolder> folders = _folders.values.toList()
-    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  // Each sort key is lower-cased once, not on every comparison.
+  late final List<NoteFolder> folders = _sortedBy(
+    _folders.values,
+    (f) => f.name.toLowerCase(),
+  );
 
   /// Full relative note paths directly inside this folder.
-  late final List<String> notes = List.of(_notes)
-    ..sort(
-      (a, b) => baseName(a).toLowerCase().compareTo(baseName(b).toLowerCase()),
-    );
+  late final List<String> notes = _sortedBy(
+    _notes,
+    (n) => baseName(n).toLowerCase(),
+  );
+
+  static List<T> _sortedBy<T>(Iterable<T> items, String Function(T) key) {
+    final keyed = [for (final item in items) (key(item), item)]
+      ..sort((a, b) => a.$1.compareTo(b.$1));
+    return [for (final (_, item) in keyed) item];
+  }
 
   late final int noteCount =
       _notes.length + _folders.values.fold(0, (sum, f) => sum + f.noteCount);

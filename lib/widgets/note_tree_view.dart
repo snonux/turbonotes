@@ -106,7 +106,10 @@ class _Row {
     this.folder,
   });
 
-  final Widget child;
+  /// Builds the row's widget, only once the list shows the row: a folder
+  /// of thousands of notes would otherwise build every row on each rebuild,
+  /// such as every cursor move.
+  final Widget Function() child;
 
   /// The row's key (`note:a.md`, `folder:x`, `section:tags`, ...); null
   /// for rows the cursor skips.
@@ -216,7 +219,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     walk(w.root, 0);
     final noNotes = rows.length == firstNote;
     if (noNotes && filter == null && !sections) {
-      _rows = const [];
+      _setRows(const []);
       return _keys(
         const Center(
           child: Padding(
@@ -232,13 +235,13 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     if (sections) {
       rows.insert(
         firstNote,
-        _Row(_plainHeader(context, 'Notes', Icons.folder_outlined)),
+        _Row(() => _plainHeader(context, 'Notes', Icons.folder_outlined)),
       );
     }
     if (noNotes) {
       rows.add(
         _Row(
-          Padding(
+          () => Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
               filter == null
@@ -250,7 +253,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
         ),
       );
     }
-    _rows = rows;
+    _setRows(rows);
     _keepCursor();
     final showCursor = _focused && _keyboard;
     final outline = Theme.of(context).colorScheme.primary;
@@ -262,7 +265,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
         itemBuilder: (context, i) {
           final row = rows[i];
           final id = row.id;
-          if (id == null) return row.child;
+          if (id == null) return row.child();
           final current = id == _cursor;
           return Listener(
             key: current ? _cursorKey : null,
@@ -277,9 +280,9 @@ class _NoteTreeViewState extends State<NoteTreeView> {
                       border: Border.all(color: outline, width: 1.5),
                       borderRadius: BorderRadius.circular(4),
                     ),
-                    child: row.child,
+                    child: row.child(),
                   )
-                : row.child,
+                : row.child(),
           );
         },
       ),
@@ -295,10 +298,16 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     child: child,
   );
 
-  List<_Row> get _nav => [
-    for (final r in _rows)
-      if (r.id != null) r,
-  ];
+  /// The rows the cursor visits, worked out once per build.
+  List<_Row> _nav = const [];
+
+  void _setRows(List<_Row> rows) {
+    _rows = rows;
+    _nav = [
+      for (final r in rows)
+        if (r.id != null) r,
+    ];
+  }
 
   void _onFocusChange(bool focused) {
     // Focus that arrives with a key down (Esc or Ctrl+W h in the editor)
@@ -533,7 +542,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
   }
 
   _Row _filterBar(BuildContext context, String filter) {
-    final child = Padding(
+    Widget child() => Padding(
       key: const ValueKey('tag-filter'),
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       child: Align(
@@ -565,7 +574,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
         ? null
         : () => w.onToggleSection!(section);
     return _Row(
-      InkWell(
+      () => InkWell(
         key: ValueKey('section:${section.name}'),
         canRequestFocus: false,
         onTap: toggle,
@@ -625,7 +634,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     final hasChildren = node.children.isNotEmpty;
     final open = w.expandedTags.contains(node.tag);
     void filter() => w.onTagFilter?.call(active ? null : node.tag);
-    final child = Material(
+    Widget child() => Material(
       color: active ? theme.colorScheme.secondaryContainer : Colors.transparent,
       child: InkWell(
         key: ValueKey('tag:${node.tag}'),
@@ -696,7 +705,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     final open = filtered || w.expanded.contains(folder.path);
     final toggle = filtered ? null : () => w.onToggleFolder(folder.path);
     final parent = parentPath(folder.path);
-    final child = InkWell(
+    Widget child() => InkWell(
       key: ValueKey('folder:${folder.path}'),
       canRequestFocus: false,
       onTap: toggle,
@@ -748,7 +757,7 @@ class _NoteTreeViewState extends State<NoteTreeView> {
     final inTree = prefix == 'note';
     final folder = parentPath(path);
     final onNoteMenu = w.onNoteMenu;
-    final child = Material(
+    Widget child() => Material(
       color: isSelected && inTree
           ? theme.colorScheme.secondaryContainer
           : Colors.transparent,
