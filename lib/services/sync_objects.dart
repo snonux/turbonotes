@@ -45,29 +45,50 @@ class S3SyncObjects implements SyncObjects {
   final Duration _requestTimeout;
   late final Minio _client;
   final Set<http.Client> _connections = {};
+
+  /// Connections free for the next request. A request that succeeds hands
+  /// its connection back, so a sync of many revisions reuses a few
+  /// keep-alive connections instead of a new TLS handshake per object.
+  /// A request that fails or times out closes its own, which also cuts off
+  /// anything still in flight on it.
+  final List<http.Client> _idle = [];
   bool _closed = false;
+
+  http.Client _connect() {
+    final client = _SyncHttpClient(_clientFactory());
+    _connections.add(client);
+    return client;
+  }
 
   Future<T> _request<T>(Future<T> Function() body) async {
     if (_closed) throw StateError('Sync connection is closed.');
-    final clients = <http.Client>[];
+    http.Client? connection;
     var finished = false;
+    var ok = false;
     try {
-      return await http
+      final result = await http
           .runWithClient(body, () {
             if (_closed || finished) {
               throw StateError('Sync request has ended.');
             }
-            final client = _SyncHttpClient(_clientFactory());
-            clients.add(client);
-            _connections.add(client);
-            return client;
+            // Every client the library asks for during this request is the
+            // same leased connection; closing it is left to this method.
+            connection ??= _idle.isNotEmpty ? _idle.removeLast() : _connect();
+            return _Lease(connection!);
           })
           .timeout(_requestTimeout);
+      ok = true;
+      return result;
     } finally {
       finished = true;
-      for (final client in clients) {
-        client.close();
-        _connections.remove(client);
+      final used = connection;
+      if (used != null) {
+        if (ok && !_closed) {
+          _idle.add(used);
+        } else {
+          used.close();
+          _connections.remove(used);
+        }
       }
     }
   }
@@ -132,7 +153,22 @@ class S3SyncObjects implements SyncObjects {
       client.close();
     }
     _connections.clear();
+    _idle.clear();
   }
+}
+
+/// A connection lent to one request: the library may close its client
+/// when done, but the connection stays open for the next request.
+class _Lease extends http.BaseClient {
+  _Lease(this._client);
+  final http.Client _client;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _client.send(request);
+
+  @override
+  void close() {}
 }
 
 class _SyncHttpClient extends http.BaseClient {

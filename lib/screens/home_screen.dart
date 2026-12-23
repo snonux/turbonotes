@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../services/active_store.dart';
@@ -17,6 +18,7 @@ import '../services/note_store.dart';
 import '../services/note_sync.dart';
 import '../services/note_tree.dart';
 import '../services/preferences.dart';
+import '../services/revision_cache.dart';
 import '../services/saf_note_store.dart';
 import '../services/share_service.dart';
 import '../services/storage_access_service.dart';
@@ -996,7 +998,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final folder = await _prefs.scopedFolder();
         final identity = folder?.uri ?? await _prefs.directory();
         final support = await getApplicationSupportDirectory();
-        final objects = S3SyncObjects(config);
+        // Revisions already downloaded once are read from the local copy.
+        final objects = CachedSyncObjects(
+          S3SyncObjects(config),
+          p.join(support.path, 'sync-revisions'),
+        );
         try {
           result = await NoteSync(
             store: store,

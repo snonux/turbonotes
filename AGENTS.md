@@ -60,6 +60,11 @@ Toolchain: JDK **17 or 21** only. Gradle 8.14 rejects JDK 25 outright.
   Sync never propagates deletions. State is scoped to folder and destination
   in app support data, outside the notes. Editors must be saved and closed
   before sync runs; invalidate the search index afterwards.
+  `CachedSyncObjects` (`revision_cache.dart`) keeps every revision read or
+  written in app support data (`sync-revisions/`), used only while its bytes
+  still hash to their key, so a sync downloads only new revisions; listing
+  always asks the bucket. `S3SyncObjects` reuses a connection after a
+  successful request and closes it after a failed or timed-out one.
 - `lib/services/note_index.dart`, `text_search.dart`, `tags.dart` -- the
   in-memory text index of all notes behind full-text search (typo tolerant)
   and the `#tag` tree. `HomeScreen` keeps the index current through the
