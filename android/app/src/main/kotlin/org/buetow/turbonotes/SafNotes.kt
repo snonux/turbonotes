@@ -190,9 +190,27 @@ internal class SafNotes(private val resolver: ContentResolver) {
         return input.use { it.readBytes() }
     }
 
+    /**
+     * Saves over the note. Like a read, it goes straight to the document id
+     * the last scan found: looking the note up lists every folder on its
+     * way, which on a large folder made each save slow. A stale id fails
+     * to open ("wt" opens an existing document only, so nothing is written),
+     * and so does any other failure: the note is then looked up and written
+     * the old way, which reports the real error if there is one.
+     */
     fun write(raw: String, path: String, text: String) {
         val tree = tree(raw, write = true)
-        writeDoc(uri(tree, requireNote(tree, path)), text)
+        segments(path)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        known[raw]?.get(path)?.let { id ->
+            try {
+                writeBytes(DocumentsContract.buildDocumentUriUsingTree(tree, id), bytes)
+                return
+            } catch (_: Exception) {
+                forget(raw, path)
+            }
+        }
+        writeBytes(uri(tree, requireNote(tree, path)), bytes)
     }
 
     /**
@@ -231,8 +249,6 @@ internal class SafNotes(private val resolver: ContentResolver) {
             throw e
         }
     }
-
-    private fun writeDoc(uri: Uri, text: String) = writeBytes(uri, text.toByteArray(Charsets.UTF_8))
 
     private fun writeBytes(uri: Uri, bytes: ByteArray, newlyCreated: Boolean = false) {
         // "wt" truncates. Plain "w" does not truncate on every provider, which

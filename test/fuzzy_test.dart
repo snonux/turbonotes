@@ -52,4 +52,17 @@ void main() {
   test('limit caps the result', () {
     expect(fuzzyFilter('o', paths, limit: 2), hasLength(2));
   });
+
+  test('a parsed query matches like fuzzyMatch, case insensitively', () {
+    final q = FuzzyQuery('PROJ  Note');
+    for (final c in paths) {
+      expect(q.match(c)?.score, fuzzyMatch('proj note', c)?.score);
+    }
+    expect(FuzzyQuery('   ').isEmpty, isTrue);
+  });
+
+  test('letters whose lower case is longer do not break matching', () {
+    expect(fuzzyMatch('x', 'İx.md')?.positions, [1]);
+    expect(fuzzyMatch('zz', 'İx.md'), isNull);
+  });
 }

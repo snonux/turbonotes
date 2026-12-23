@@ -199,12 +199,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
-    _mode = await _prefs.editorMode();
-    _defaultNote = await _prefs.defaultNote();
-    _pinned = await _prefs.pinned();
-    _recent = await _prefs.recent();
-    _viKeys = await _prefs.viKeys();
-    _syncEnabled = (await _prefs.syncConfig()).enabled;
+    // Read side by side rather than one after another: the folder is
+    // opened only once these are in.
+    final (mode, defaultNote, pinned, recent, viKeys, sync) = await (
+      _prefs.editorMode(),
+      _prefs.defaultNote(),
+      _prefs.pinned(),
+      _prefs.recent(),
+      _prefs.viKeys(),
+      _prefs.syncConfig(),
+    ).wait;
+    _mode = mode;
+    _defaultNote = defaultNote;
+    _pinned = pinned;
+    _recent = recent;
+    _viKeys = viKeys;
+    _syncEnabled = sync.enabled;
     if (mounted) await _reload(reopenStore: true);
     _started = true;
     final link = _pendingLink;
@@ -390,7 +400,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         generation == _indexGeneration &&
         _index.value == null) {
       _index.value = cached;
-      setState(() => _tree = _buildTree());
+      _indexChanged();
     }
     return cached;
   }
@@ -430,8 +440,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (text != null) index.put(selected, text);
     }
     _index.value = index;
-    setState(() => _tree = _buildTree());
+    _indexChanged();
   }
+
+  /// Shows a new index: its tags, and with a tag filter, its tree. Without
+  /// a filter the tree only depends on the listing, so it is not built
+  /// again: on a large folder that is real work on every refresh.
+  void _indexChanged() => setState(() {
+    if (_tagFilter != null) _tree = _buildTree();
+  });
 
   /// The tree of every note, or of those carrying [_tagFilter].
   NoteFolder _buildTree() {
@@ -456,13 +473,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _onSaved(String path, String text) {
     final index = _index.value;
     if (index == null || index[path]?.text == text) return;
+    final tagsBefore = index.tagsOf(path);
     index.put(path, text);
-    // Tags may have changed; the tree itself only with a tag filter.
-    if (mounted) {
-      setState(() {
-        if (_tagFilter != null) _tree = _buildTree();
-      });
+    // Only a change of tags shows in the sidebar (the tree itself only
+    // with a tag filter): most saves need no rebuild of the screen.
+    final tagsAfter = index.tagsOf(path);
+    if (tagsBefore.length == tagsAfter.length &&
+        tagsBefore.containsAll(tagsAfter)) {
+      return;
     }
+    if (mounted) _indexChanged();
   }
 
   /// A note's text from the search index, so it opens without a disk read.
@@ -593,9 +613,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_notes.isEmpty) return;
     // Recent notes first, so an empty query is a quick switcher.
     final recent = _existing(_recent);
+    final first = recent.toSet();
     final path = await showFuzzyFinder(context, [
       ...recent,
-      ..._notes.where((p) => !recent.contains(p)),
+      ..._notes.where((p) => !first.contains(p)),
     ]);
     // Picked with the keyboard, so the keyboard goes on into the note.
     if (path != null && mounted) await _open(path, focus: true);

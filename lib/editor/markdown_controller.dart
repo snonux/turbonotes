@@ -24,7 +24,17 @@ class MarkdownEditingController extends TextEditingController {
 
   /// Repaints the text, e.g. once an inline image has loaded and its
   /// placeholder needs its real size.
-  void relayout() => notifyListeners();
+  void relayout() {
+    _lines.clear();
+    notifyListeners();
+  }
+
+  /// Styles every line afresh on the next build, e.g. once the images its
+  /// spans show belong to another note.
+  void forgetStyledLines() => _lines.clear();
+
+  /// Lines styled by the last WYSIWYG build, reused by the next one.
+  final StyledLineCache _lines = StyledLineCache();
 
   bool _wysiwyg = false;
   bool get wysiwyg => _wysiwyg;
@@ -51,6 +61,7 @@ class MarkdownEditingController extends TextEditingController {
       base: style ?? DefaultTextStyle.of(context).style,
       scheme: Theme.of(context).colorScheme,
       imageBuilder: imageBuilder,
+      cache: _lines,
     );
     return styler.build(
       text,

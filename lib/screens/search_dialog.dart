@@ -44,13 +44,13 @@ class _SearchDialogState extends State<SearchDialog> {
   @override
   void initState() {
     super.initState();
-    widget.index.addListener(_search);
+    widget.index.addListener(_onIndex);
     _search();
   }
 
   @override
   void dispose() {
-    widget.index.removeListener(_search);
+    widget.index.removeListener(_onIndex);
     _debounce?.cancel();
     _query.dispose();
     _scroll.dispose();
@@ -64,6 +64,26 @@ class _SearchDialogState extends State<SearchDialog> {
       _index = 0;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  /// The index was refreshed (the app came back to the foreground, say):
+  /// the same query again, keeping the row picked and the scroll position
+  /// when that note is still a hit, instead of jumping back to the top.
+  void _onIndex() {
+    final index = widget.index.value;
+    final picked = _index < _hits.length ? _hits[_index].path : null;
+    final hits = index == null
+        ? const <SearchHit>[]
+        : searchNotes(_query.text, index);
+    final at = hits.indexWhere((h) => h.path == picked);
+    if (at < 0) {
+      _search();
+      return;
+    }
+    setState(() {
+      _hits = hits;
+      _index = at;
+    });
   }
 
   void _onQuery(String _) {

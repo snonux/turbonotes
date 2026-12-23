@@ -51,6 +51,45 @@ void main() {
       }
     });
 
+    test('a line cache gives the same spans and reuses unchanged lines', () {
+      final cache = StyledLineCache();
+      MarkdownStyler cached() => MarkdownStyler(
+        base: const TextStyle(fontSize: 14),
+        scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+        cache: cache,
+      );
+      var text = sample;
+      final first = cached().build(
+        text,
+        const TextSelection.collapsed(offset: 0),
+      );
+      // Typing on the first line, moving the caret into the code block,
+      // then away from everything: always what an uncached build paints.
+      for (final (edit, sel) in [
+        ('# Titles', const TextSelection.collapsed(offset: 8)),
+        ('# Titles', const TextSelection.collapsed(offset: 125)),
+        ('# Titles', const TextSelection.collapsed(offset: -1)),
+      ]) {
+        text = text.replaceRange(0, text.indexOf('\n'), edit);
+        final again = cached().build(text, sel);
+        final fresh = styler.build(text, sel);
+        expect(plain(again), plain(fresh));
+        expect(again.toPlainText(), fresh.toPlainText());
+        expect(again.compareTo(fresh), RenderComparison.identical);
+      }
+      // The second build reused the spans of lines it did not touch.
+      final second = cached().build(
+        text,
+        const TextSelection.collapsed(offset: -1),
+      );
+      final third = cached().build(
+        text,
+        const TextSelection.collapsed(offset: -1),
+      );
+      expect(identical(second.children!.last, third.children!.last), isTrue);
+      expect(identical(first.children!.last, third.children!.last), isTrue);
+    });
+
     test('shows the exact source on the active line', () {
       final out = plain(
         styler.build(sample, const TextSelection.collapsed(offset: 0)),

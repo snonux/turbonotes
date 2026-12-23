@@ -52,6 +52,7 @@ class NoteSync {
     }
     final graph = <String, Map<String, _Revision>>{};
     final keys = await objects.list(kSyncPrefix);
+    final wanted = <(String, String)>[];
     for (final key in keys) {
       if (!key.startsWith(kSyncPrefix)) {
         throw const FormatException('Invalid sync object listing.');
@@ -60,9 +61,13 @@ class NoteSync {
       if (parts.length != 2 || !parts[1].endsWith('.json')) {
         throw const FormatException('Invalid sync revision key.');
       }
-      final id = parts[1].substring(0, parts[1].length - 5);
-      final revision = await _readRevision(parts[0], id);
-      graph.putIfAbsent(revision.path, () => {})[id] = revision;
+      wanted.add((parts[0], parts[1].substring(0, parts[1].length - 5)));
+    }
+    // Revisions are small immutable objects: several downloads at a time
+    // instead of one round trip after another.
+    final fetched = await _inParallel(wanted, (w) => _readRevision(w.$1, w.$2));
+    for (var i = 0; i < wanted.length; i++) {
+      graph.putIfAbsent(fetched[i].path, () => {})[wanted[i].$2] = fetched[i];
     }
     // Lists are not snapshots: a parent may not have appeared on the page
     // already read. Fetch it by its immutable key before considering heads.
@@ -135,12 +140,43 @@ class NoteSync {
           ? revisions[heads.single]!
           : _Revision(path, text, heads);
       if (heads.length > 1) await _publish(path, head, revisions);
-      known[path] = head.id;
       // Per-note durable checkpoint; a later error never advances other notes.
-      await state.save(known);
+      // A note already at its head needs no new checkpoint.
+      if (known[path] != head.id) {
+        known[path] = head.id;
+        await state.save(known);
+      }
       result.notes++;
     }
     return result;
+  }
+
+  /// Runs [task] for every item, a few at a time, results in item order.
+  /// The first error is rethrown once the running tasks have finished.
+  static Future<List<R>> _inParallel<T, R>(
+    List<T> items,
+    Future<R> Function(T) task, {
+    int parallel = 8,
+  }) async {
+    final results = List<R?>.filled(items.length, null);
+    var next = 0;
+    Object? error;
+    StackTrace? trace;
+    Future<void> worker() async {
+      while (error == null && next < items.length) {
+        final i = next++;
+        try {
+          results[i] = await task(items[i]);
+        } catch (e, s) {
+          error ??= e;
+          trace ??= s;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+    if (error != null) Error.throwWithStackTrace(error!, trace!);
+    return results.cast<R>();
   }
 
   Future<String?> _localText(String path) async {

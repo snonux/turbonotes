@@ -89,4 +89,9 @@ void main() {
   test('foldCase keeps offsets aligned', () {
     expect(foldCase('İx').length, 2);
   });
+
+  test('typoDistance can measure a prefix of the second word', () {
+    expect(typoDistance('quikc', 'quicknote', 1, 5), 1);
+    expect(typoDistance('quikc', 'quicknote', 1), 2);
+  });
 }

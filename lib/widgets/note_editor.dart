@@ -173,6 +173,9 @@ class NoteEditorState extends State<NoteEditor> {
     if (oldWidget.store != widget.store || oldWidget.path != widget.path) {
       _images.dispose();
       _images = _newCache();
+      // Styled lines hold image widgets of the old cache, whose images were
+      // just disposed: they must not be painted again.
+      _controller.forgetStyledLines();
     }
     if (oldWidget.player != widget.player) {
       (oldWidget.player ?? PlayerControl.instance).removeListener(

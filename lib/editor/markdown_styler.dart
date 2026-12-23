@@ -23,11 +23,20 @@ typedef InlineImageBuilder = Widget? Function(String target, String alt);
 /// characters are hidden and the closing `)` becomes the image placeholder,
 /// so the count still adds up.
 class MarkdownStyler {
-  MarkdownStyler({required this.base, required this.scheme, this.imageBuilder});
+  MarkdownStyler({
+    required this.base,
+    required this.scheme,
+    this.imageBuilder,
+    this.cache,
+  });
 
   final TextStyle base;
   final ColorScheme scheme;
   final InlineImageBuilder? imageBuilder;
+
+  /// Spans of lines styled by an earlier [build] with the same styles; see
+  /// [StyledLineCache].
+  final StyledLineCache? cache;
 
   static const _headingScale = [1.75, 1.5, 1.3, 1.15, 1.05, 1.0];
 
@@ -40,13 +49,19 @@ class MarkdownStyler {
   static final _rule = RegExp(r'^\s{0,3}([-*_])(\s*\1){2,}\s*$');
   static final _tableRow = RegExp(r'^\s*\|');
 
-  TextStyle get _mono => base.copyWith(
+  late final TextStyle _mono = base.copyWith(
     fontFamily: 'monospace',
     fontFamilyFallback: const ['Noto Sans Mono', 'DejaVu Sans Mono', 'Courier'],
   );
 
-  TextStyle get _dim =>
-      base.copyWith(color: scheme.onSurface.withValues(alpha: 0.4));
+  late final TextStyle _dim = base.copyWith(
+    color: scheme.onSurface.withValues(alpha: 0.4),
+  );
+
+  late final TextStyle _code = _mono.copyWith(
+    backgroundColor: scheme.surfaceContainerHighest,
+    fontSize: (base.fontSize ?? 14) * 0.95,
+  );
 
   /// Effectively invisible and zero-width. Not `fontSize: 0`, which some
   /// engines treat as "inherit" and which breaks hit testing.
@@ -69,24 +84,47 @@ class MarkdownStyler {
     final lines = _splitLines(text);
     final activeLines = _activeLineRange(lines, selection);
     final blocks = _fenceBlocks(lines);
+    final cache = this.cache?._begin(this);
 
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       final active = i >= activeLines.$1 && i <= activeLines.$2;
       final block = blocks[i];
-      if (block != null) {
+      // How the line is styled besides its text: plain (inactive or
+      // active), code, or a fence (inactive or active).
+      final int kind;
+      if (block == null) {
+        kind = active ? 1 : 0;
+      } else if (i == block.$1 || i == block.$2) {
         final blockActive =
             activeLines.$1 <= block.$2 && activeLines.$2 >= block.$1;
-        _codeLine(
-          line,
-          isFence: i == block.$1 || i == block.$2,
-          active: blockActive,
-          out: spans,
-        );
+        kind = blockActive ? 4 : 3;
       } else {
-        _line(line, active, spans);
+        kind = 2;
       }
+      final cached = cache?._take(line, kind);
+      if (cached != null) {
+        spans.addAll(cached);
+        continue;
+      }
+      final out = <InlineSpan>[];
+      switch (kind) {
+        case 0 || 1:
+          _line(line, kind == 1, out);
+        case 2:
+          out.add(TextSpan(text: line, style: _code));
+        default:
+          out.add(
+            TextSpan(
+              text: line,
+              style: kind == 4 ? _code.merge(_dim) : _hidden,
+            ),
+          );
+      }
+      cache?._put(line, kind, out);
+      spans.addAll(out);
     }
+    cache?._end();
     return TextSpan(style: base, children: spans);
   }
 
@@ -145,23 +183,6 @@ class MarkdownStyler {
       i = close + 1;
     }
     return result;
-  }
-
-  void _codeLine(
-    String line, {
-    required bool isFence,
-    required bool active,
-    required List<InlineSpan> out,
-  }) {
-    final code = _mono.copyWith(
-      backgroundColor: scheme.surfaceContainerHighest,
-      fontSize: (base.fontSize ?? 14) * 0.95,
-    );
-    if (isFence) {
-      out.add(TextSpan(text: line, style: active ? code.merge(_dim) : _hidden));
-    } else {
-      out.add(TextSpan(text: line, style: code));
-    }
   }
 
   void _line(String line, bool active, List<InlineSpan> out) {
@@ -499,5 +520,52 @@ class MarkdownStyler {
           ),
         );
     }
+  }
+}
+
+/// The spans of each line a [MarkdownStyler] styled last, so the next build
+/// (every keystroke and caret move) only styles the lines that changed or
+/// whose syntax shows or hides. Reusing the very same span objects also lets
+/// the text field see at once that those parts are unchanged.
+///
+/// Only the lines of the last build are kept, so it never holds more than
+/// one note. It forgets everything when the styles change, and on [clear],
+/// e.g. once an inline image has loaded and its placeholder must be laid
+/// out again.
+class StyledLineCache {
+  Map<(String, int), List<InlineSpan>> _lines = {};
+  Map<(String, int), List<InlineSpan>> _next = {};
+  TextStyle? _base;
+  ColorScheme? _scheme;
+  InlineImageBuilder? _imageBuilder;
+
+  void clear() => _lines = {};
+
+  StyledLineCache _begin(MarkdownStyler styler) {
+    if (styler.base != _base ||
+        styler.scheme != _scheme ||
+        styler.imageBuilder != _imageBuilder) {
+      _base = styler.base;
+      _scheme = styler.scheme;
+      _imageBuilder = styler.imageBuilder;
+      _lines = {};
+    }
+    _next = {};
+    return this;
+  }
+
+  List<InlineSpan>? _take(String line, int kind) {
+    final key = (line, kind);
+    final spans = _lines[key] ?? _next[key];
+    if (spans != null) _next[key] = spans;
+    return spans;
+  }
+
+  void _put(String line, int kind, List<InlineSpan> spans) =>
+      _next[(line, kind)] = spans;
+
+  void _end() {
+    _lines = _next;
+    _next = {};
   }
 }

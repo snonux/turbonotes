@@ -12,13 +12,16 @@ import 'services/preferences.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Started by another app's "Edit" or "Open with" for one of its files.
-  final document = await ExternalDocument.initial();
-  // Notes other apps ask for (Player's "Note in TurboNotes"): the one the
-  // app was started with, then any arriving while it runs. The stream
-  // buffers them until the home screen has its notes folder open.
+  // Started by another app's "Edit" or "Open with" for one of its files;
+  // and notes other apps ask for (Player's "Note in TurboNotes"): the one
+  // the app was started with, then any arriving while it runs. The stream
+  // buffers them until the home screen has its notes folder open. Both are
+  // asked at once, so the first frame waits for one round trip, not two.
+  final (document, link) = await (
+    ExternalDocument.initial(),
+    NoteLink.initial(),
+  ).wait;
   final links = StreamController<NoteLink>();
-  final link = await NoteLink.initial();
   if (link != null) links.add(link);
   NoteLink.listen(links.add);
   runApp(
