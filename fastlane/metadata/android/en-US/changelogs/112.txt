@@ -1,0 +1,1 @@
+Quicker sync: revisions downloaded once are kept on the device, so each sync only fetches what is new since the last one instead of the whole history, and S3 requests reuse their connections instead of opening a new one each time.

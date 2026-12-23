@@ -74,7 +74,12 @@ void main() {
     addTearDown(objects.close);
     expect(await objects.list('notes/'), [...first, 'notes/1000.json']);
     expect(pages, 2);
-    expect(clients.every((client) => client.closed), isTrue);
+    // Both pages on one connection, kept open for the next request until
+    // the sync closes.
+    expect(clients, hasLength(1));
+    expect(clients.single.closed, isFalse);
+    objects.close();
+    expect(clients.single.closed, isTrue);
   });
 
   for (final token in [null, 'repeated']) {
@@ -129,7 +134,12 @@ void main() {
       addTearDown(objects.close);
       expect(await objects.read('notes/a.json'), payload);
       await objects.write('notes/a.json', payload);
-      expect(clients.every((client) => client.closed), isTrue);
+      expect(await objects.read('notes/a.json'), payload);
+      // One connection reused by every request, closed with the sync.
+      expect(clients, hasLength(1));
+      expect(clients.single.requests, hasLength(3));
+      objects.close();
+      expect(clients.single.closed, isTrue);
     },
   );
 
@@ -182,4 +192,51 @@ void main() {
       expect(stalled.requests.length, 1);
     },
   );
+
+  test('parallel requests each get a connection, reused afterwards', () async {
+    final clients = <_Client>[];
+    final gate = Completer<void>();
+    final objects = S3SyncObjects(
+      _config,
+      clientFactory: () {
+        final client = _Client((_) async {
+          await gate.future;
+          return http.Response.bytes([1], 200);
+        });
+        clients.add(client);
+        return client;
+      },
+    );
+    addTearDown(objects.close);
+    final reads = [for (var i = 0; i < 3; i++) objects.read('notes/$i.json')];
+    await Future<void>.delayed(Duration.zero);
+    gate.complete();
+    await Future.wait(reads);
+    expect(clients, hasLength(3));
+    await Future.wait([for (var i = 0; i < 3; i++) objects.read('n/$i.json')]);
+    expect(clients, hasLength(3));
+  });
+
+  test('a failed request closes its connection; the next opens one', () async {
+    var calls = 0;
+    final clients = <_Client>[];
+    final objects = S3SyncObjects(
+      _config,
+      clientFactory: () {
+        final client = _Client(
+          (_) async => calls++ == 0
+              ? http.Response('<Error><Code>InternalError</Code></Error>', 500)
+              : http.Response.bytes([7], 200),
+        );
+        clients.add(client);
+        return client;
+      },
+    );
+    addTearDown(objects.close);
+    await expectLater(objects.read('notes/a.json'), throwsA(anything));
+    expect(clients.single.closed, isTrue);
+    expect(await objects.read('notes/a.json'), [7]);
+    expect(clients, hasLength(2));
+    expect(clients.last.closed, isFalse);
+  });
 }
