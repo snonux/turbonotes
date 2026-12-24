@@ -1,0 +1,1 @@
+Tag searches now jump to the real tag even when a code sample contains the same text.
