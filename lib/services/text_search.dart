@@ -162,12 +162,10 @@ List<SearchHit> searchNotes(String query, NoteIndex index, {int limit = 100}) {
     }
     if (!matchedAll) continue;
     if (terms.isEmpty) {
-      // A pure tag search: show where the tags are.
-      for (final m in kTagPattern.allMatches(note.folded)) {
-        final tag = tagOf(m);
-        if (tag != null && tags.any((f) => tagMatches(tag, f))) {
-          ranges.add((m.start, m.end));
-        }
+      // A pure tag search: show where the tags are, found the same way as
+      // [IndexedNote.tags], so a `#tag` in a code sample is not selected.
+      for (final t in findTags(note.text)) {
+        if (tags.any((f) => tagMatches(t.tag, f))) ranges.add((t.start, t.end));
       }
     }
     hits.add(SearchHit(path, score, _snippets(note.text, ranges)));

@@ -58,6 +58,29 @@ void main() {
     expect(text.substring(s.firstMatch.start, s.firstMatch.end), 'release');
   });
 
+  test('a pure tag search skips tags in fenced code', () {
+    const text =
+        '~~~\n#work\n#work\n#work\n~~~\nTagged #other and #Work/plan.\n';
+    final hit = searchNotes('#work', NoteIndex({'a.md': text})).single;
+    expect(
+      [for (final s in hit.snippets) s.line],
+      ['Tagged #other and #Work/plan.'],
+    );
+    expect(hit.snippets.first.firstMatch.textInside(text), '#Work/plan');
+  });
+
+  test('a pure tag search skips tags in code spans', () {
+    const text = 'Write `#work` to tag a note.\n`#work`, then #work.\n';
+    final hit = searchNotes('#work', NoteIndex({'a.md': text})).single;
+    expect([for (final s in hit.snippets) s.line], ['`#work`, then #work.']);
+    expect(hit.snippets.first.firstMatch.start, text.indexOf('#work.'));
+  });
+
+  test('a tag only in code is no hit for a tag search', () {
+    final index = NoteIndex({'a.md': '~~~\n#work\n~~~\nand `#work`\n'});
+    expect(searchNotes('#work', index), isEmpty);
+  });
+
   test('exact matches rank above typo matches', () {
     final index = NoteIndex({
       'a.md': 'the meting notes',

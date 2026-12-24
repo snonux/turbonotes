@@ -4,7 +4,8 @@
 /// or another `#`, so headings (`# Title`), URL fragments (`page#top`,
 /// `/#top`), link targets (`(#top)`) and HTML entities (`&#38;`) are not tags.
 /// Pure numbers (`#123`, an issue reference) are not tags either. Tags are
-/// compared lower-case. Nothing inside code spans or fenced code counts.
+/// compared lower-case. Nothing inside code spans or fenced code counts, but
+/// the pattern alone cannot tell: use [findTags] to find a note's tags.
 final RegExp kTagPattern = RegExp(
   r'(?<![\p{L}\p{N}_/(&#])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)',
   unicode: true,
@@ -25,11 +26,16 @@ String? tagOf(Match match) {
   return tag.toLowerCase();
 }
 
-/// Every tag in [text], lower-case.
-Set<String> extractTags(String text) {
-  final tags = <String>{};
+/// Every tag in [text], in order: its name, lower-case, and its offsets in
+/// [text], `#` included. Code is skipped here, for the index and the search
+/// alike, so a tag search only points at what made the note a hit.
+List<({String tag, int start, int end})> findTags(String text) {
+  final tags = <({String tag, int start, int end})>[];
   String? fence;
+  var nextLine = 0;
   for (final line in text.split('\n')) {
+    final lineStart = nextLine;
+    nextLine += line.length + 1;
     final open = _fence.firstMatch(line);
     if (fence != null) {
       if (line.trimLeft().startsWith(fence)) fence = null;
@@ -40,14 +46,19 @@ Set<String> extractTags(String text) {
       continue;
     }
     if (!line.contains('#')) continue;
+    // Blanked rather than cut out, so offsets in the line stay the same.
     final plain = line.replaceAllMapped(_codeSpan, (m) => ' ' * m[0]!.length);
     for (final m in kTagPattern.allMatches(plain)) {
       final tag = tagOf(m);
-      if (tag != null) tags.add(tag);
+      if (tag == null) continue;
+      tags.add((tag: tag, start: lineStart + m.start, end: lineStart + m.end));
     }
   }
   return tags;
 }
+
+/// The distinct tags in [text], lower-case.
+Set<String> extractTags(String text) => {for (final t in findTags(text)) t.tag};
 
 /// Whether a note tagged [noteTag] is shown by the filter [filter]: the tag
 /// itself or one nested below it (`work` shows `work/quicknote`).
